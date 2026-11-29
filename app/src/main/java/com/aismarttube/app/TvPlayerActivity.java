@@ -188,9 +188,6 @@ public class TvPlayerActivity extends AppCompatActivity {
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http)))
                 .setHandleAudioBecomingNoisy(true)
                 .build();
-        // 5.1 sound is mixed down to the phone's speakers instead of being dropped
-        player.setTrackSelectionParameters(player.getTrackSelectionParameters().buildUpon()
-                .setConstrainAudioChannelCountToDeviceCapabilities(false).build());
         player.setAudioAttributes(new AudioAttributes.Builder()
                 .setUsage(C.USAGE_MEDIA)
                 .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
