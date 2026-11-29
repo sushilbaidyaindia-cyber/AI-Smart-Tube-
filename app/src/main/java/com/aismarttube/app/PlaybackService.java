@@ -42,6 +42,7 @@ public class PlaybackService extends Service {
     /** notification buttons: the native player or the native radio, whichever is playing */
     static void dispatch(String cmd) {
         if (cmd == null) return;
+        if (AudioPlayerActivity.handleRemote(cmd)) return;
         if (PlayerActivity.handleRemote(cmd)) return;
         RadioHub.handleRemote(cmd);
     }
@@ -108,7 +109,8 @@ public class PlaybackService extends Service {
         } else {
             b = new Notification.Builder(this);
         }
-        Class<?> target = (PlayerActivity.current != null && PlayerActivity.owner) ? PlayerActivity.class
+        Class<?> target = (AudioPlayerActivity.current != null && AudioPlayerActivity.owner) ? AudioPlayerActivity.class
+                : (PlayerActivity.current != null && PlayerActivity.owner) ? PlayerActivity.class
                 : RadioHub.active() ? RadioActivity.class : BrowseActivity.class;
         Intent open = new Intent(this, target).setFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
         int fl = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 23 ? PendingIntent.FLAG_IMMUTABLE : 0);

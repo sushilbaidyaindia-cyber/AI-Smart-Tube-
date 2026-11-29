@@ -110,6 +110,7 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
 
     /** the web player (or radio) started: native must be quiet */
     static void yieldToOthers() {
+        AudioPlayerActivity.pauseForOthers();
         final PlayerActivity a = current;
         owner = false;
         if (a != null) a.ui.post(() -> {

@@ -13,10 +13,6 @@ import android.widget.Toast;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.appcompat.app.AppCompatActivity;
-import androidx.core.view.ViewCompat;
-import androidx.media3.common.MediaItem;
-import androidx.media3.common.Player;
-import androidx.media3.exoplayer.ExoPlayer;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
@@ -41,8 +37,6 @@ public class DownloadsActivity extends AppCompatActivity {
     private final List<Row> rows = new ArrayList<>();
     private RecyclerView.Adapter<RecyclerView.ViewHolder> adapter;
     private TextView status;
-    private ExoPlayer player;
-    private int playing = -1;   // row position being played
 
     @Override
     protected void onCreate(Bundle b) {
@@ -91,15 +85,13 @@ public class DownloadsActivity extends AppCompatActivity {
                 TextView v = h.itemView.findViewById(android.R.id.text1);
                 android.widget.Button del = h.itemView.findViewById(android.R.id.button1);
                 String st = "ready".equals(r.state)
-                        ? (pos == playing && player != null && player.isPlaying() ? "চলছে" : "প্রস্তুত")
+                        ? "প্রস্তুত"
                         : "running".equals(r.state) ? "নামছে " + VideoItem.formatCountBn(r.percent) + "%" : "ব্যর্থ";
                 String line = r.type.toUpperCase() + " · " + st;
                 v.setText(r.title + "\n" + line);
                 v.setContentDescription(r.title + ", " + line);
                 v.setOnClickListener(x -> tap(pos));
                 v.setOnLongClickListener(x -> { confirmDelete(r); return true; });
-                ViewCompat.addAccessibilityAction(v, "১০ সেকেন্ড সামনে", (view, args) -> { skip(pos, 10000); return true; });
-                ViewCompat.addAccessibilityAction(v, "১০ সেকেন্ড পিছনে", (view, args) -> { skip(pos, -10000); return true; });
                 del.setContentDescription("মুছুন: " + r.title);
                 del.setOnClickListener(x -> confirmDelete(r));
             }
@@ -170,61 +162,25 @@ public class DownloadsActivity extends AppCompatActivity {
         Row r = rows.get(pos);
         if ("running".equals(r.state)) { toast("এখনও নামছে, একটু অপেক্ষা করুন"); return; }
         if (!"ready".equals(r.state) || r.uri.isEmpty()) { toast("এই ডাউনলোডটি ব্যর্থ হয়েছে। মুছে আবার চেষ্টা করুন।"); return; }
-        if (pos == playing && player != null) {   // same row: pause / resume
-            if (player.isPlaying()) player.pause(); else player.play();
-            adapter.notifyItemChanged(pos);
-            return;
+        openPlayer(r);
+    }
+
+    /** the full audio player opens with every ready download as its playlist, starting at the tapped one */
+    private void openPlayer(Row tapped) {
+        ArrayList<String> t = new ArrayList<>();
+        ArrayList<String> u = new ArrayList<>();
+        int start = 0;
+        for (Row x : rows) {
+            if (!"ready".equals(x.state) || x.uri.isEmpty()) continue;
+            if (x == tapped) start = t.size();
+            t.add(x.title);
+            u.add(x.uri);
         }
-        play(pos);
-    }
-
-    private void ensurePlayer() {
-        if (player != null) return;
-        player = new ExoPlayer.Builder(this).setHandleAudioBecomingNoisy(true).build();
-        player.setAudioAttributes(new androidx.media3.common.AudioAttributes.Builder()
-                .setUsage(androidx.media3.common.C.USAGE_MEDIA)
-                .setContentType(androidx.media3.common.C.AUDIO_CONTENT_TYPE_MUSIC).build(), true);
-        player.addListener(new Player.Listener() {
-            @Override
-            public void onPlaybackStateChanged(int st) {
-                if (st == Player.STATE_ENDED) nextFrom(playing);
-            }
-
-            @Override
-            public void onIsPlayingChanged(boolean p) {
-                if (playing >= 0 && playing < rows.size()) adapter.notifyItemChanged(playing);
-            }
-        });
-    }
-
-    private void play(int pos) {
-        Row r = rows.get(pos);
-        try { PlayerActivity.yieldToOthers(); } catch (Throwable ignored) { }
-        try { RadioHub.stopForOther(); } catch (Throwable ignored) { }
-        ensurePlayer();
-        int old = playing;
-        playing = pos;
-        player.setMediaItem(MediaItem.fromUri(Uri.parse(r.uri)));
-        player.prepare();
-        player.play();
-        if (old >= 0 && old < rows.size()) adapter.notifyItemChanged(old);
-        adapter.notifyItemChanged(pos);
-        status.setText("চলছে: " + r.title);
-    }
-
-    private void nextFrom(int pos) {
-        for (int i = pos + 1; i < rows.size(); i++) {
-            if ("ready".equals(rows.get(i).state) && !rows.get(i).uri.isEmpty()) { play(i); return; }
-        }
-        status.setText("সব শেষ");
-    }
-
-    private void skip(int pos, long deltaMs) {
-        if (player == null || pos != playing) { toast("আগে এটা চালু করুন"); return; }
-        long t = Math.max(0, player.getCurrentPosition() + deltaMs);
-        long d = player.getDuration();
-        if (d != androidx.media3.common.C.TIME_UNSET && t > d) t = d;
-        player.seekTo(t);
+        android.content.Intent i = new android.content.Intent(this, AudioPlayerActivity.class)
+                .putExtra(AudioPlayerActivity.EXTRA_TITLES, t.toArray(new String[0]))
+                .putExtra(AudioPlayerActivity.EXTRA_URIS, u.toArray(new String[0]))
+                .putExtra(AudioPlayerActivity.EXTRA_INDEX, start);
+        startActivity(i);
     }
 
     private void confirmDelete(final Row r) {
@@ -242,10 +198,6 @@ public class DownloadsActivity extends AppCompatActivity {
     private void deleteRow(Row r) {
         boolean gone = true;
         try {
-            if (playing >= 0 && playing < rows.size() && rows.get(playing) == r && player != null) {
-                player.stop();
-                playing = -1;
-            }
             if (r.dm > 0) {
                 DownloadManager dm = (DownloadManager) getSystemService(DOWNLOAD_SERVICE);
                 if (dm != null) dm.remove(r.dm);
@@ -298,9 +250,4 @@ public class DownloadsActivity extends AppCompatActivity {
         Toast.makeText(this, m, Toast.LENGTH_SHORT).show();
     }
 
-    @Override
-    protected void onDestroy() {
-        if (player != null) { try { player.release(); } catch (Throwable ignored) { } player = null; }
-        super.onDestroy();
-    }
 }
