@@ -110,7 +110,6 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
 
     /** the web player (or radio) started: native must be quiet */
     static void yieldToOthers() {
-        AudioPlayerActivity.pauseForOthers();
         final PlayerActivity a = current;
         owner = false;
         if (a != null) a.ui.post(() -> {
@@ -141,6 +140,7 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
     private TextView title, meta, status, timeText, desc, upHead;
     private SeekBar seek;
     private ImageButton bPlay, fsPlay;
+    private final List<View> onlineOnly = new ArrayList<>();      // buttons that mean nothing for a downloaded file
     private Button bSub, bChan, bWeb, pAudio, pSpeed, pTimer, pLike, pLater;
     private VideoAdapter upAdapter;
 
@@ -330,7 +330,7 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
                 // link: stay on the same video and the same second instead of jumping to another source
                 long pos = 0;
                 try { pos = player.getCurrentPosition(); } catch (Throwable ignored) { }
-                if (pos > 3000 && cur != null) {
+                if (pos > 3000 && cur != null && !isLocal(cur)) {
                     if (pos - lastErrPos > 30000) errRetries = 0;
                     if (errRetries < 4) {
                         errRetries++;
@@ -464,7 +464,9 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
         refreshUpNext();
         played.add(cur.url);
         playedTitles.add(normTitle(cur.title));
-        if (!ordered && !keepTail && Store.settingBool(this, "smartNext", true)) loadSimilar(cur.url, token);
+        boolean local = isLocal(cur);
+        applyLocalUi(local);
+        if (!local && !ordered && !keepTail && Store.settingBool(this, "smartNext", true)) loadSimilar(cur.url, token);
         keepTail = false;
         spin.setVisibility(View.VISIBLE);
         applyPlaybackState(false);
@@ -474,8 +476,49 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
                 catch (Throwable ignored) {}
             }, 350);
         }
+        if (local) {
+            startLocal();
+            return;
+        }
         boolean fb = Store.settingBool(this, "fallback", true);
         fetch(token, fb ? "auto" : Store.settingStr(this, "primary", "newpipe"));
+    }
+
+    /** a downloaded file on the phone (not a YouTube link) */
+    private static boolean isLocal(VideoItem v) {
+        return v != null && (v.url.startsWith("content:") || v.url.startsWith("file:") || v.url.startsWith("/"));
+    }
+
+    private void applyLocalUi(boolean local) {
+        for (View v : onlineOnly) v.setVisibility(local ? View.GONE : View.VISIBLE);
+        if (local) {
+            pLang.setVisibility(View.GONE);
+            pSubs.setVisibility(View.GONE);
+            bSub.setVisibility(View.GONE);
+        }
+    }
+
+    /** plays a downloaded file with the same player, buttons, speed, skip seconds and timer as any video */
+    private void startLocal() {
+        spin.setVisibility(View.GONE);
+        pv.setVisibility(View.INVISIBLE);
+        desc.setText("ফোনে ডাউনলোড করা অডিও।");
+        Uri u = cur.url.startsWith("/") ? Uri.fromFile(new java.io.File(cur.url)) : Uri.parse(cur.url);
+        long startMs = 0;
+        if (Store.settingBool(this, "resume", true)) {
+            long pos = Store.getPos(this, cur.url);
+            if (pos > 10) {
+                startMs = pos * 1000L;
+                note("আগের জায়গা থেকে চালু: " + spoken(pos));
+            }
+        }
+        if (resumeMs >= 0) { startMs = resumeMs; resumeMs = -1; }
+        player.setMediaItem(new MediaItem.Builder().setUri(u).build(), startMs);
+        player.setPlaybackParameters(new PlaybackParameters((float) speed));
+        player.prepare();
+        player.play();
+        owner = true;
+        applyMeta();
     }
 
     private static String normTitle(String t) {
@@ -568,6 +611,13 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
     }
 
     private void tryNextSource(String reason) {
+        if (isLocal(cur)) {
+            spin.setVisibility(View.GONE);
+            status.setVisibility(View.VISIBLE);
+            status.setText("এই ডাউনলোড করা ফাইলটা চালানো যায়নি। ফাইলটা মুছে থাকতে পারে। (" + reason + ")");
+            ViewCompat.setAccessibilityLiveRegion(status, ViewCompat.ACCESSIBILITY_LIVE_REGION_POLITE);
+            return;
+        }
         String next = null;
         for (String s : SRC_ORDER) if (!tried.contains(s)) { next = s; break; }
         boolean fb = Store.settingBool(this, "fallback", true);
@@ -1051,20 +1101,26 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
         pill("এখন কত সময়", v -> sayPosition());
         pSpeed = pill("", v -> cycleSpeed());
         paintSpeed();
-        pill("পূর্ণ পর্দা", v -> setFullscreen(true));
+        onlineOnly.add(pill("পূর্ণ পর্দা", v -> setFullscreen(true)));
         pQual = pill("কোয়ালিটি: অটো", v -> qualityMenu());
+        onlineOnly.add(pQual);
         pLang = pill("অডিও ভাষা: অটো", v -> audioMenu());
         pSubs = pill("সাবটাইটেল: বন্ধ", v -> subMenu());
         pLang.setVisibility(View.GONE);   // shown only for videos that really have other languages
         pSubs.setVisibility(View.GONE);
-        pill("মন্তব্য", v -> openComments());
-        pill("M4A ডাউনলোড", v -> download());
-        pill("MP3 ডাউনলোড", v -> downloadMp3());
+        onlineOnly.add(pill("মন্তব্য", v -> openComments()));
+        onlineOnly.add(pill("M4A ডাউনলোড", v -> download()));
+        onlineOnly.add(pill("MP3 ডাউনলোড", v -> downloadMp3()));
         pAudio = pill(audioMode ? "শুধু অডিও: চালু" : "শুধু অডিও: বন্ধ", v -> toggleAudio());
+        onlineOnly.add(pAudio);
         pTimer = pill("টাইমার বন্ধ", v -> cycleTimer());
         pLike = pill("পছন্দ", v -> toggleList("liked"));
         pLater = pill("পরে দেখব", v -> toggleList("later"));
-        pill("শেয়ার", v -> share());
+        onlineOnly.add(pLike);
+        onlineOnly.add(pLater);
+        onlineOnly.add(pill("শেয়ার", v -> share()));
+        onlineOnly.add(bChan);
+        onlineOnly.add(bWeb);
     }
 
     private void wireButtons() {

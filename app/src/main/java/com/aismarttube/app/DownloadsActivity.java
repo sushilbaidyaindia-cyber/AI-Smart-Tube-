@@ -165,22 +165,19 @@ public class DownloadsActivity extends AppCompatActivity {
         openPlayer(r);
     }
 
-    /** the full audio player opens with every ready download as its playlist, starting at the tapped one */
+    /** the normal player opens with every ready download as its playlist, starting at the tapped one */
     private void openPlayer(Row tapped) {
-        ArrayList<String> t = new ArrayList<>();
-        ArrayList<String> u = new ArrayList<>();
+        org.json.JSONArray a = new org.json.JSONArray();
         int start = 0;
         for (Row x : rows) {
             if (!"ready".equals(x.state) || x.uri.isEmpty()) continue;
-            if (x == tapped) start = t.size();
-            t.add(x.title);
-            u.add(x.uri);
+            if (x == tapped) start = a.length();
+            a.put(new VideoItem(x.title, x.uri, "", "", 0, 0, "").toJson());
         }
-        android.content.Intent i = new android.content.Intent(this, AudioPlayerActivity.class)
-                .putExtra(AudioPlayerActivity.EXTRA_TITLES, t.toArray(new String[0]))
-                .putExtra(AudioPlayerActivity.EXTRA_URIS, u.toArray(new String[0]))
-                .putExtra(AudioPlayerActivity.EXTRA_INDEX, start);
-        startActivity(i);
+        startActivity(new android.content.Intent(this, PlayerActivity.class)
+                .putExtra(PlayerActivity.EXTRA_QUEUE, a.toString())
+                .putExtra(PlayerActivity.EXTRA_INDEX, start)
+                .putExtra(PlayerActivity.EXTRA_ORDERED, true));
     }
 
     private void confirmDelete(final Row r) {
