@@ -1,14 +1,11 @@
 package com.aismarttube.app;
 
-import android.Manifest;
-import android.content.ContentUris;
+import android.content.ContentResolver;
 import android.content.Intent;
-import android.content.pm.PackageManager;
+import android.provider.DocumentsContract;
 import android.database.Cursor;
 import android.net.Uri;
-import android.os.Build;
 import android.os.Bundle;
-import android.provider.MediaStore;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
@@ -34,7 +31,7 @@ import java.util.Locale;
  */
 public class LocalMusicActivity extends AppCompatActivity {
 
-    private static final int REQ_AUDIO = 77;
+    private static final int REQ_TREE = 78;
     /** an Intent can carry only about 1 MB, so the playlist is a window of songs around the tapped one */
     private static final int BEFORE = 100, AFTER = 300;
 
@@ -50,7 +47,7 @@ public class LocalMusicActivity extends AppCompatActivity {
     private RecyclerView.Adapter<RecyclerView.ViewHolder> adapter;
     private TextView status;
     private EditText search;
-    private android.widget.Button bSort;
+    private android.widget.Button bSort, bPick;
     private boolean newestFirst = false;
 
     @Override
@@ -71,6 +68,10 @@ public class LocalMusicActivity extends AppCompatActivity {
             status.announceForAccessibility(newestFirst ? "এখন সবচেয়ে নতুন গান আগে" : "এখন নামের বর্ণানুক্রমে");
         });
         bSort.setVisibility(android.view.View.GONE);
+        bPick = new android.widget.Button(this);
+        bPick.setAllCaps(false);
+        bPick.setTextSize(16);
+        bPick.setOnClickListener(v -> pickFolder());
 
         search = new EditText(this);
         search.setHint("গান বা শিল্পীর নাম খুঁজুন");
@@ -84,6 +85,7 @@ public class LocalMusicActivity extends AppCompatActivity {
         ViewGroup root = (ViewGroup) status.getParent();
         root.addView(search, root.indexOfChild(status));
         root.addView(bSort, root.indexOfChild(search));
+        root.addView(bPick, root.indexOfChild(bSort));
         search.addTextChangedListener(new TextWatcher() {
             @Override public void beforeTextChanged(CharSequence s, int a, int c, int d) { }
             @Override public void onTextChanged(CharSequence s, int a, int c, int d) { applyFilter(); }
@@ -115,9 +117,9 @@ public class LocalMusicActivity extends AppCompatActivity {
             public void onBindViewHolder(RecyclerView.ViewHolder h, int pos) {
                 final Song s = shown.get(pos);
                 TextView v = (TextView) h.itemView;
-                String sub = (s.artist.isEmpty() ? "" : s.artist + " · ") + clock(s.sec);
-                v.setText(s.title + "\n" + sub);
-                v.setContentDescription(s.title + ", " + sub);
+                String sub = (s.artist.isEmpty() ? "" : s.artist + " · ") + (s.sec > 0 ? clock(s.sec) : "");
+                v.setText(sub.isEmpty() ? s.title : s.title + "\n" + sub);
+                v.setContentDescription(sub.isEmpty() ? s.title : s.title + ", " + sub);
                 v.setOnClickListener(x -> play(s));
             }
         };
@@ -143,19 +145,50 @@ public class LocalMusicActivity extends AppCompatActivity {
         return bn(h > 0 ? String.format(Locale.US, "%d:%02d:%02d", h, m, s) : String.format(Locale.US, "%d:%02d", m, s));
     }
 
-    private String permission() {
-        return Build.VERSION.SDK_INT >= 33 ? Manifest.permission.READ_MEDIA_AUDIO : Manifest.permission.READ_EXTERNAL_STORAGE;
+    private Uri tree() {
+        try {
+            String t = getSharedPreferences("local_music", 0).getString("tree", "");
+            return t.isEmpty() ? null : Uri.parse(t);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void pickFolder() {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE);
+            startActivityForResult(i, REQ_TREE);
+        } catch (Throwable t) {
+            Toast.makeText(this, "ফোল্ডার বাছাই খোলা যায়নি", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req != REQ_TREE || res != RESULT_OK || data == null || data.getData() == null) return;
+        Uri u = data.getData();
+        try {
+            getContentResolver().takePersistableUriPermission(u, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        } catch (Throwable ignored) { }
+        try { getSharedPreferences("local_music", 0).edit().putString("tree", u.toString()).apply(); } catch (Throwable ignored) { }
+        load();
     }
 
     private void load() {
-        if (checkSelfPermission(permission()) != PackageManager.PERMISSION_GRANTED) {
-            say("গান দেখাতে ফোনের অডিও ফাইল পড়ার অনুমতি লাগবে। অনুমতি চাওয়া হচ্ছে…");
-            requestPermissions(new String[]{permission()}, REQ_AUDIO);
+        bPick.setVisibility(android.view.View.VISIBLE);
+        final Uri tree = tree();
+        if (tree == null) {
+            bPick.setText("গানের ফোল্ডার বেছে নিন");
+            bPick.setContentDescription("গানের ফোল্ডার বেছে নিন। ফোনের গান যে ফোল্ডারে আছে সেটা দিন");
+            say("গানের ফোল্ডারটা একবার বেছে নিন, যেমন Music বা Download। অ্যাপ শুধু ওই ফোল্ডারের গান দেখবে, ফোনের বাকি কিছু নয়।");
             return;
         }
+        bPick.setText("ফোল্ডার বদলান");
+        bPick.setContentDescription("গানের ফোল্ডার বদলান");
         say("গান খোঁজা হচ্ছে…");
         new Thread(() -> {
-            final List<Song> got = scan();
+            final List<Song> got = scan(tree);
             runOnUiThread(() -> {
                 if (isFinishing()) return;
                 all.clear();
@@ -167,40 +200,47 @@ public class LocalMusicActivity extends AppCompatActivity {
         }).start();
     }
 
-    @Override
-    public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
-        super.onRequestPermissionsResult(req, perms, res);
-        if (req != REQ_AUDIO) return;
-        if (res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) load();
-        else say("অনুমতি দেওয়া হয়নি, তাই গান দেখানো যাচ্ছে না। ফোনের সেটিংসে অ্যাপের অনুমতিতে অডিও চালু করুন।");
+    private static boolean isAudio(String mime, String name) {
+        if (mime != null && mime.startsWith("audio/")) return true;
+        String n = name == null ? "" : name.toLowerCase(Locale.ROOT);
+        return n.endsWith(".mp3") || n.endsWith(".m4a") || n.endsWith(".aac") || n.endsWith(".wav")
+                || n.endsWith(".ogg") || n.endsWith(".opus") || n.endsWith(".flac") || n.endsWith(".amr");
     }
 
-    private List<Song> scan() {
-        List<Song> out = new ArrayList<>();
-        Cursor c = null;
+    private List<Song> scan(Uri tree) {
+        List<Song> found = new ArrayList<>();
         try {
-            String[] cols = {MediaStore.Audio.Media._ID, MediaStore.Audio.Media.TITLE, MediaStore.Audio.Media.ARTIST,
-                    MediaStore.Audio.Media.DURATION, MediaStore.Audio.Media.DISPLAY_NAME, MediaStore.Audio.Media.DATE_ADDED};
-            // real songs: not ringtones, notifications or alarms, and not a few-second sound
-            String sel = MediaStore.Audio.Media.DURATION + " >= 10000 AND " + MediaStore.Audio.Media.IS_RINGTONE + " = 0 AND "
-                    + MediaStore.Audio.Media.IS_NOTIFICATION + " = 0 AND " + MediaStore.Audio.Media.IS_ALARM + " = 0";
-            c = getContentResolver().query(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, cols, sel, null,
-                    MediaStore.Audio.Media.TITLE + " COLLATE NOCASE ASC");
-            if (c == null) return out;
+            walk(tree, DocumentsContract.getTreeDocumentId(tree), found, 0);
+        } catch (Throwable t) {
+            t.printStackTrace();
+        }
+        java.util.Collections.sort(found, (a, b) -> a.title.compareToIgnoreCase(b.title));
+        for (int i = 0; i < found.size(); i++) found.get(i).idx = i;
+        return found;
+    }
+
+    private void walk(Uri tree, String docId, List<Song> out, int depth) {
+        if (depth > 8 || out.size() > 8000) return;
+        Uri kids = DocumentsContract.buildChildDocumentsUriUsingTree(tree, docId);
+        android.database.Cursor c = null;
+        List<String> dirs = new ArrayList<>();
+        try {
+            c = getContentResolver().query(kids, new String[]{DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_LAST_MODIFIED}, null, null, null);
+            if (c == null) return;
             while (c.moveToNext()) {
+                String id = c.getString(0), name = c.getString(1), mime = c.getString(2);
+                if (DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) { dirs.add(id); continue; }
+                if (!isAudio(mime, name)) continue;
                 Song s = new Song();
-                long id = c.getLong(0);
-                String t = c.getString(1);
-                String artist = c.getString(2);
-                String name = c.getString(4);
-                if (t == null || t.trim().isEmpty()) t = name == null ? "গান" : name.replaceAll("\\.[A-Za-z0-9]{2,4}$", "");
-                s.title = t.trim();
-                s.artist = artist == null || artist.contains("<unknown>") ? "" : artist.trim();
-                s.sec = c.getLong(3) / 1000;
-                s.added = c.getLong(5);
-                s.idx = out.size();
-                s.uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString();
-                s.key = (s.title + " " + s.artist).toLowerCase(Locale.ROOT);
+                String t = name == null ? "গান" : name.replaceAll("\\.[A-Za-z0-9]{2,4}$", "");
+                s.title = t.trim().isEmpty() ? "গান" : t.trim();
+                s.artist = "";
+                s.sec = 0;
+                s.added = c.getLong(3);
+                s.uri = DocumentsContract.buildDocumentUriUsingTree(tree, id).toString();
+                s.key = s.title.toLowerCase(Locale.ROOT);
                 out.add(s);
             }
         } catch (Throwable t) {
@@ -208,7 +248,7 @@ public class LocalMusicActivity extends AppCompatActivity {
         } finally {
             if (c != null) c.close();
         }
-        return out;
+        for (String d : dirs) walk(tree, d, out, depth + 1);
     }
 
     private void applyFilter() {
@@ -220,7 +260,7 @@ public class LocalMusicActivity extends AppCompatActivity {
         bSort.setText(nf ? "ক্রম: সবচেয়ে নতুন আগে (বদলাতে চাপুন)" : "ক্রম: নামের বর্ণানুক্রমে (বদলাতে চাপুন)");
         bSort.setContentDescription(nf ? "ক্রম: সবচেয়ে নতুন গান আগে। নামের বর্ণানুক্রমে বদলাতে চাপুন" : "ক্রম: নামের বর্ণানুক্রমে। সবচেয়ে নতুন আগে বদলাতে চাপুন");
         adapter.notifyDataSetChanged();
-        if (all.isEmpty()) say("ফোনে কোনো গান পাওয়া যায়নি।");
+        if (all.isEmpty()) say("এই ফোল্ডারে কোনো গান পাওয়া যায়নি। অন্য ফোল্ডার বেছে দেখুন।");
         else say(bn(String.valueOf(shown.size())) + "টি গান। চাপলে চলবে, সবগুলো একটা প্লেলিস্টের মতো পরপর বাজবে।");
     }
 
