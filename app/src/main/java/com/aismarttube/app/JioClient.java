@@ -67,6 +67,8 @@ final class JioClient {
         final List<String> alts = new ArrayList<>();     // the other quality links: tried when the first one answers 404
         boolean drm = false;                              // DASH + Widevine channel
         Play drmFallback = null;                          // HLS came with a DRM version too: used when the HLS links answer 404
+        String raw = "";                                  // the keys of Jio's answer (to find out what it sent)
+        String nativeLink = "", webLink = "";             // some apps (ZEE5) only come as a link into their own app
         String info = "";                                 // short note on what Jio sent (shown with errors)
         String license = "";                              // Widevine licence server
         final Map<String, String> licenseHeaders = new HashMap<>();
@@ -797,7 +799,7 @@ final class JioClient {
             String mu = drmMpdUrl(j, mpd);
             String lc = j.optString("keyUrl", "").trim();
             if (lc.isEmpty() && mpd != null) lc = mpd.optString("key", "").trim();
-            if (!mu.isEmpty() && !lc.isEmpty()) return drmPlay(o, dev, channelId, mu, lc, h);
+            if (!mu.isEmpty() && !lc.isEmpty()) return withRaw(drmPlay(o, dev, channelId, mu, lc, h), j);
         }
         if (url.isEmpty()) {
             String msg = j.optString("message", "");
@@ -805,7 +807,15 @@ final class JioClient {
             String lic = j.optString("keyUrl", "").trim();
             if (lic.isEmpty() && mpd != null) lic = mpd.optString("key", "").trim();
             if (!mpdUrl.isEmpty() && !lic.isEmpty() && drmEnabled(c)) {
-                return drmPlay(o, dev, channelId, mpdUrl, lic, h);
+                return withRaw(drmPlay(o, dev, channelId, mpdUrl, lic, h), j);
+            }
+            String nl = j.optString("nativeDeepLinkUrl", "").trim(), wl = j.optString("deepLinkUrl", "").trim();
+            if ((!nl.isEmpty() || !wl.isEmpty()) && mpdUrl.isEmpty()) {
+                Play dl = new Play();
+                dl.nativeLink = nl;
+                dl.webLink = wl;
+                dl.info = "deeplink";
+                return withRaw(dl, j);
             }
             if (mpd != null && !mpd.optString("result", "").isEmpty() || !mpdUrl.isEmpty() || j.optBoolean("isDRM", false))
                 throw new Exception(drmEnabled(c)
@@ -852,6 +862,11 @@ final class JioClient {
         p.headers.put("srno", "230203144000");
         p.headers.put("channelId", channelId);
         if (!p.hdnea.isEmpty()) p.headers.put("Cookie", "__hdnea__=" + p.hdnea);
+        return withRaw(p, j);
+    }
+
+    private static Play withRaw(Play p, JSONObject j) {
+        try { p.raw = shape(j); } catch (Throwable ignored) { }
         return p;
     }
 
