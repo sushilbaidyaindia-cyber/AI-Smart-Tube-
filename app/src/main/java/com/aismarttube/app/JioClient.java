@@ -207,6 +207,40 @@ final class JioClient {
         if (!isLoggedIn(c)) throw new Exception("লগইনের তথ্য অসম্পূর্ণ এসেছে, আবার চেষ্টা করুন");
     }
 
+    /** the keys of Jio's answer with short values (no links' query parts, no tokens), to find out what it sent */
+    static String shape(JSONObject j) {
+        StringBuilder b = new StringBuilder();
+        shape(j, b, 0);
+        String t = b.toString();
+        return t.length() > 700 ? t.substring(0, 700) + "…" : t;
+    }
+
+    private static void shape(Object v, StringBuilder b, int depth) {
+        if (v instanceof JSONObject) {
+            JSONObject o = (JSONObject) v;
+            b.append('{');
+            java.util.Iterator<String> it = o.keys();
+            boolean first = true;
+            while (it.hasNext()) {
+                String k = it.next();
+                if (!first) b.append(", ");
+                first = false;
+                b.append(k).append('=');
+                if (depth >= 3) b.append("…"); else shape(o.opt(k), b, depth + 1);
+            }
+            b.append('}');
+        } else if (v instanceof JSONArray) {
+            b.append("[").append(((JSONArray) v).length()).append("]");
+        } else if (v instanceof String) {
+            String s = (String) v;
+            int q = s.indexOf('?');
+            if (q >= 0) s = s.substring(0, q) + "?…";
+            b.append(s.isEmpty() ? "\"\"" : (s.length() > 60 ? s.substring(0, 60) + "…" : s));
+        } else {
+            b.append(String.valueOf(v));
+        }
+    }
+
     static String shortBody(String s) {
         if (s == null) return "";
         s = s.trim();
@@ -777,7 +811,7 @@ final class JioClient {
                 throw new Exception(drmEnabled(c)
                         ? "এই চ্যানেল কপিরাইট-সুরক্ষিত (DRM)। Jio লাইসেন্সের লিংক দেয়নি, তাই চালানো গেল না"
                         : "এই চ্যানেল কপিরাইট-সুরক্ষিত (DRM)। সেটিংসে 'Jio DRM চ্যানেল' চালু করে দেখুন");
-            throw new Exception("Jio এই চ্যানেলের লিংক দেয়নি" + (msg.isEmpty() ? "" : ": " + msg));
+            throw new Exception("Jio এই চ্যানেলের লিংক দেয়নি" + (msg.isEmpty() ? "" : ": " + msg) + "\nJio-র উত্তরের গঠন: " + shape(j));
         }
 
         String base = "";

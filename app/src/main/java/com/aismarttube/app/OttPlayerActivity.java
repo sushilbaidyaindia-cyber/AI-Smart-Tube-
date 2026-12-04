@@ -33,6 +33,31 @@ public class OttPlayerActivity extends AppCompatActivity {
     private JioClient.Play drmFb;
     private boolean fbUsed;
     private boolean released;
+    private String kind = "";
+    private String lastInfo = "";
+
+    /** which link answered with what HTTP code (without the query part, it carries tokens) */
+    private String detail(Throwable e) {
+        StringBuilder b = new StringBuilder();
+        for (Throwable t = e; t != null; t = t.getCause()) {
+            if (t instanceof androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) {
+                androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException h =
+                        (androidx.media3.datasource.HttpDataSource.InvalidResponseCodeException) t;
+                String u = String.valueOf(h.dataSpec.uri);
+                int q = u.indexOf('?');
+                if (q >= 0) u = u.substring(0, q);
+                b.append("\nHTTP ").append(h.responseCode).append(" এসেছে এই লিংক থেকে: ").append(u);
+                try {
+                    String body = new String(h.responseBody, "UTF-8").trim();
+                    if (!body.isEmpty()) b.append("\nউত্তর: ").append(body.length() > 120 ? body.substring(0, 120) : body);
+                } catch (Throwable ignored) { }
+                break;
+            }
+        }
+        if (b.length() == 0 && e.getMessage() != null) b.append(" — ").append(e.getMessage());
+        if (!lastInfo.isEmpty()) b.append("\n[").append(lastInfo).append("]");
+        return b.toString();
+    }
 
     @Override
     protected void onCreate(Bundle b) {
@@ -65,7 +90,7 @@ public class OttPlayerActivity extends AppCompatActivity {
                     start(drmFb);
                     return;
                 }
-                say("চালানো গেল না: " + e.getErrorCodeName() + (e.getMessage() == null ? "" : " — " + e.getMessage()));
+                say("চালানো গেল না (" + kind + "): " + e.getErrorCodeName() + detail(e));
             }
             @Override public void onPlaybackStateChanged(int st) {
                 if (st == Player.STATE_READY) note.setVisibility(android.view.View.GONE);
@@ -106,6 +131,8 @@ public class OttPlayerActivity extends AppCompatActivity {
 
     private void start(JioClient.Play p) {
         http.setDefaultRequestProperties(p.headers);
+        kind = p.drm ? "DRM" : "HLS";
+        lastInfo = p.info;
         MediaItem mi;
         if (p.drm) {
             mi = new MediaItem.Builder().setUri(p.url).setMimeType(MimeTypes.APPLICATION_MPD)
