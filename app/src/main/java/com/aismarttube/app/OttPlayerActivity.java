@@ -1,0 +1,134 @@
+package com.aismarttube.app;
+
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.FrameLayout;
+import android.widget.TextView;
+
+import androidx.appcompat.app.AppCompatActivity;
+import androidx.media3.common.C;
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.datasource.DefaultDataSource;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.ui.PlayerView;
+
+/** Plays one OTT title of the Jio plan (HLS, or DASH with Widevine). No queue, no download. */
+public class OttPlayerActivity extends AppCompatActivity {
+
+    static final String X_PROVIDER = "provider", X_TYPE = "type", X_CHANNEL = "channel", X_CONTENT = "content", X_SUB = "sub", X_TITLE = "title";
+
+    private ExoPlayer player;
+    private DefaultHttpDataSource.Factory http;
+    private PlayerView pv;
+    private TextView note;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private JioClient.Play drmFb;
+    private boolean fbUsed;
+    private boolean released;
+
+    @Override
+    protected void onCreate(Bundle b) {
+        super.onCreate(b);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(0xFF000000);
+        pv = new PlayerView(this);
+        pv.setUseController(true);
+        pv.setControllerShowTimeoutMs(4000);
+        root.addView(pv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        note = new TextView(this);
+        note.setTextColor(0xFFEAF5F3);
+        note.setTextSize(16);
+        note.setPadding(32, 32, 32, 32);
+        note.setAccessibilityLiveRegion(android.view.View.ACCESSIBILITY_LIVE_REGION_POLITE);
+        root.addView(note, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        setContentView(root);
+
+        http = new DefaultHttpDataSource.Factory().setUserAgent(JioClient.UA_PLAYER).setAllowCrossProtocolRedirects(true)
+                .setConnectTimeoutMs(15000).setReadTimeoutMs(20000);
+        player = new ExoPlayer.Builder(this)
+                .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http)))
+                .build();
+        pv.setPlayer(player);
+        player.addListener(new Player.Listener() {
+            @Override public void onPlayerError(PlaybackException e) {
+                if (drmFb != null && !fbUsed) {
+                    fbUsed = true;
+                    start(drmFb);
+                    return;
+                }
+                say("চালানো গেল না: " + e.getErrorCodeName() + (e.getMessage() == null ? "" : " — " + e.getMessage()));
+            }
+            @Override public void onPlaybackStateChanged(int st) {
+                if (st == Player.STATE_READY) note.setVisibility(android.view.View.GONE);
+            }
+        });
+        setTitle(getIntent().getStringExtra(X_TITLE));
+        say("Jio থেকে লিংক আনা হচ্ছে…");
+        resolve();
+    }
+
+    private void say(String m) {
+        note.setVisibility(android.view.View.VISIBLE);
+        note.setText(m);
+    }
+
+    private void resolve() {
+        final String prov = str(X_PROVIDER), type = str(X_TYPE), ch = str(X_CHANNEL), co = str(X_CONTENT), sub = str(X_SUB);
+        new Thread(() -> {
+            JioClient.Play p = null;
+            String err = "";
+            try { p = JioClient.premium(getApplicationContext(), prov, type, ch, co, sub); }
+            catch (Throwable t) { err = t.getMessage() == null ? t.getClass().getSimpleName() : t.getMessage(); }
+            final JioClient.Play fp = p;
+            final String fe = err;
+            ui.post(() -> {
+                if (released || isFinishing()) return;
+                if (fp == null) { say(fe); return; }
+                drmFb = fp.drmFallback;
+                start(fp);
+            });
+        }, "ott-resolve").start();
+    }
+
+    private String str(String k) {
+        String v = getIntent().getStringExtra(k);
+        return v == null ? "" : v;
+    }
+
+    private void start(JioClient.Play p) {
+        http.setDefaultRequestProperties(p.headers);
+        MediaItem mi;
+        if (p.drm) {
+            mi = new MediaItem.Builder().setUri(p.url).setMimeType(MimeTypes.APPLICATION_MPD)
+                    .setDrmConfiguration(new MediaItem.DrmConfiguration.Builder(C.WIDEVINE_UUID)
+                            .setLicenseUri(p.license).setLicenseRequestHeaders(p.licenseHeaders).setMultiSession(true).build())
+                    .build();
+        } else {
+            mi = new MediaItem.Builder().setUri(p.url).setMimeType(MimeTypes.APPLICATION_M3U8).build();
+        }
+        say("চালু হচ্ছে… (" + (p.drm ? "DRM" : "HLS") + ")");
+        player.setMediaItem(mi);
+        player.prepare();
+        player.play();
+    }
+
+    @Override protected void onStop() {
+        super.onStop();
+        if (player != null) player.pause();
+    }
+
+    @Override protected void onDestroy() {
+        released = true;
+        if (player != null) { player.release(); player = null; }
+        super.onDestroy();
+    }
+}

@@ -17,7 +17,7 @@ import org.json.JSONArray;
 /** "আপনি" tab, laid out like YouTube's: account, history, playlists, watch later, liked videos, settings. */
 public class YouActivity extends AppCompatActivity {
 
-    private static final int ACCOUNT = 0, HISTORY = 1, PLAYLISTS = 2, LATER = 3, LIKED = 4, DOWNLOADS = 5, SETTINGS = 6, COUNT = 7;
+    private static final int ACCOUNT = 0, HISTORY = 1, PLAYLISTS = 2, LATER = 3, LIKED = 4, DOWNLOADS = 5, MUSIC = 6, OTT = 7, SETTINGS = 8, COUNT = 9;
 
     private RecyclerView.Adapter<RecyclerView.ViewHolder> adapter;
 
@@ -96,6 +96,8 @@ public class YouActivity extends AppCompatActivity {
             case LATER: return "পরে দেখব";
             case LIKED: return "পছন্দের ভিডিও";
             case DOWNLOADS: return "ডাউনলোড";
+            case MUSIC: return "ফোনের গান";
+            case OTT: return "ওটিটি";
             default: return "সেটিংস";
         }
     }
@@ -121,6 +123,8 @@ public class YouActivity extends AppCompatActivity {
                 try { return bn(DownloadLog.all(this).length()) + "টি অডিও, অ্যাপের ভেতরেই চালানো যায়"; }
                 catch (Throwable t) { return ""; }
             }
+            case MUSIC: return "ফোনের সব গান, একটা চাপলে সবগুলো প্লেলিস্ট হয়ে বাজবে";
+            case OTT: return "Jio প্ল্যানের ZEE5, hoichoi ইত্যাদি: তালিকা, খোঁজা ও চালানো";
             default: return "AI, সোর্স, প্লেব্যাক";
         }
     }
@@ -138,6 +142,8 @@ public class YouActivity extends AppCompatActivity {
             case LATER: startActivity(HistoryActivity.open(this, "later")); break;
             case LIKED: startActivity(new Intent(this, YtLikedActivity.class)); break;
             case DOWNLOADS: startActivity(new Intent(this, DownloadsActivity.class)); break;
+            case MUSIC: startActivity(new Intent(this, LocalMusicActivity.class)); break;
+            case OTT: startActivity(new Intent(this, OttActivity.class)); break;
             default:
                 startActivity(new Intent(this, SettingsActivity.class));
         }

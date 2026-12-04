@@ -38,19 +38,19 @@ final class JioClient {
 
     static final String SCHEME = "jio://";
 
-    private static final String API = "https://jiotvapi.media.jio.com";
+    static final String API = "https://jiotvapi.media.jio.com";
     private static final String URL_REFRESH_AUTH = "https://auth.media.jio.com/tokenservice/apis/v1/refreshtoken?langId=6";
     private static final String URL_REFRESH_SSO = "https://tv.media.jio.com/apis/v2.0/loginotp/refresh?langId=6";
     private static final String URL_CH_AUTH = "https://jiotv.data.cdn.jio.com/apis/v3.1/getMobileChannelList/get/?os=android&devicetype=phone&usertype=tvYR7NSNn7rymo3F";
     private static final String URL_CH_DEFAULT = "https://jiotvapi.cdn.jio.com/apis/v3.1/getMobileChannelList/get/?langId=6&os=android&devicetype=phone&usertype=JIO&version=315&langId=6";
     private static final String URL_PLAY = API + "/playback/apis/v1.1/geturl?langId=6";
 
-    private static final String UA_OKHTTP = "okhttp/4.12.0";
+    static final String UA_OKHTTP = "okhttp/4.12.0";
     /** the player-like agent the Jio CDN expects for media files */
     static final String UA_PLAYER = "plaYtv/7.1.8 (Linux;Android 8.1.0) ExoPlayerLib/2.11.7";
     private static final String APPKEY = "NzNiMDhlYzQyNjJm";
     private static final String USERGROUP = "tvYR7NSNn7rymo3F";
-    private static final String VERSION_CODE = "422";
+    static final String VERSION_CODE = "422";
 
     private static final String K_CRED = "jio_cred", K_CH = "jio_chans", K_CH_T = "jio_chans_t", K_DEV = "jio_dev";
     private static final long CH_STALE_MS = 12L * 3600 * 1000;
@@ -91,7 +91,7 @@ final class JioClient {
         }
     }
 
-    private static JSONObject cred(Context c) {
+    static JSONObject cred(Context c) {
         try {
             String s = Store.get(c, K_CRED);
             return s.isEmpty() ? new JSONObject() : new JSONObject(s);
@@ -119,12 +119,12 @@ final class JioClient {
 
     // ------------------------------------------------------------ http
 
-    private static final class Resp {
+    static final class Resp {
         int code;
         String body = "";
     }
 
-    private static Resp http(String method, String url, Map<String, String> headers, String body) throws Exception {
+    static Resp http(String method, String url, Map<String, String> headers, String body) throws Exception {
         HttpURLConnection h = (HttpURLConnection) new URL(url).openConnection();
         try {
             h.setRequestMethod(method);
@@ -207,7 +207,7 @@ final class JioClient {
         if (!isLoggedIn(c)) throw new Exception("লগইনের তথ্য অসম্পূর্ণ এসেছে, আবার চেষ্টা করুন");
     }
 
-    private static String shortBody(String s) {
+    static String shortBody(String s) {
         if (s == null) return "";
         s = s.trim();
         return s.length() > 160 ? s.substring(0, 160) : s;
@@ -290,7 +290,7 @@ final class JioClient {
 
     // ------------------------------------------------------------ channels
 
-    private static Map<String, String> listHeaders(JSONObject o, boolean authed) {
+    static Map<String, String> listHeaders(JSONObject o, boolean authed) {
         Map<String, String> h = new LinkedHashMap<>();
         h.put("User-Agent", UA_OKHTTP);
         h.put("Accept", "application/json");
@@ -534,6 +534,24 @@ final class JioClient {
         String body = "channel_id=" + URLEncoder.encode(channelId, "UTF-8")
                 + "&stream_type=Seek&begin=" + utcNow() + "&srno=" + utcDate();
         return fetchPlay(c, channelId, body, null);
+    }
+
+    /** the playing link of an OTT title that comes with the plan (same requests as JioTV Go's premium playback) */
+    static Play premium(Context c, String providerId, String streamType, String channelId, String contentId, String sub) throws Exception {
+        String body;
+        String id;
+        if ("vod".equals(streamType)) {
+            id = contentId;
+            body = "stream_type=vod&begin=" + utcNow() + "&srno=" + utcDate()
+                    + "&provider_id=" + URLEncoder.encode(providerId, "UTF-8")
+                    + "&sub_category_id=" + URLEncoder.encode(sub, "UTF-8")
+                    + "&content_id=" + URLEncoder.encode(contentId, "UTF-8");
+        } else {
+            id = channelId;
+            body = "stream_type=provider&begin=" + utcNow() + "&srno=" + utcDate()
+                    + "&channel_id=" + URLEncoder.encode(channelId, "UTF-8");
+        }
+        return fetchPlay(c, id, body, null);
     }
 
     /** the playing link of an earlier programme (catch-up) */
