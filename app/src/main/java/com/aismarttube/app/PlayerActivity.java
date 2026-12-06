@@ -142,8 +142,8 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
     private ImageButton bPlay, fsPlay;
     private final RecordTap tap = new RecordTap();
     private Mp3Recorder recorder;
-    private Button pRec;
-    private long recStart;
+    private Button pRec, pStop;
+    private boolean recPaused;
     private final List<View> onlineOnly = new ArrayList<>();      // buttons that mean nothing for a downloaded file
     private Button bSub, bChan, bWeb, pAudio, pSpeed, pTimer, pLike, pLater;
     private VideoAdapter upAdapter;
@@ -255,6 +255,7 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
         }
         ui.removeCallbacksAndMessages(null);
         try { if (recorder != null) { tap.rec = null; recorder.stop(); recorder = null; } } catch (Throwable ignored) {}
+        if (screenOffOn) { try { unregisterReceiver(screenOff); } catch (Throwable ignored) {} screenOffOn = false; }
         savePos();
         try { if (player != null) { player.release(); player = null; } } catch (Throwable ignored) {}
         if (wasOwner) {
@@ -1128,6 +1129,8 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
         pAudio = pill(audioMode ? "শুধু অডিও: চালু" : "শুধু অডিও: বন্ধ", v -> toggleAudio());
         onlineOnly.add(pAudio);
         pRec = pill("রেকর্ড শুরু", v -> toggleRecord());
+        pStop = pill("রেকর্ড থামান ও সেভ", v -> stopRecord());
+        pStop.setContentDescription("রেকর্ড থামান ও সেভ করুন");
         paintRec();
         pTimer = pill("টাইমার বন্ধ", v -> cycleTimer());
         pLike = pill("পছন্দ", v -> toggleList("liked"));
@@ -1188,39 +1191,65 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
         seek.setKeyProgressIncrement(skipSecs());
     }
 
-    // ---- record what is playing as an MP3, from the moment the button is pressed
-    private final Runnable recTick = new Runnable() {
-        @Override public void run() {
-            if (recorder == null) return;
-            paintRec();
-            ui.postDelayed(this, 1000);
-        }
-    };
-
+    // ---- record what is playing as an MP3, from the moment the button is pressed.
+    // The labels change only when the state changes (never every second): TalkBack reads out every change.
     private static String mmss(long sec) {
         return String.format(java.util.Locale.US, "%d:%02d", sec / 60, sec % 60);
     }
 
     private void paintRec() {
         if (pRec == null) return;
+        String t, d;
         if (recorder == null) {
-            pRec.setText("রেকর্ড শুরু");
-            pRec.setContentDescription("রেকর্ড শুরু করুন। এখন যা বাজছে সেখান থেকে MP3 হয়ে সেভ হবে");
+            t = "রেকর্ড শুরু";
+            d = "রেকর্ড শুরু করুন। এখন যা বাজছে সেখান থেকে MP3 হয়ে সেভ হবে";
+        } else if (!recPaused) {
+            t = "রেকর্ড বিরতি";
+            d = "রেকর্ড চলছে। বিরতি দিতে ডাবল ট্যাপ করুন";
         } else {
-            String t = mmss(recorder.seconds());
-            pRec.setText("রেকর্ড চলছে " + t + " (থামান)");
-            pRec.setContentDescription("রেকর্ড চলছে, " + t + " হয়েছে। থামিয়ে সেভ করতে ডাবল ট্যাপ করুন");
+            t = "রেকর্ড আবার চালু";
+            d = "রেকর্ড বিরতিতে আছে। আবার চালু করতে ডাবল ট্যাপ করুন";
         }
+        pRec.setText(t);
+        pRec.setContentDescription(d);
+        if (pStop != null) pStop.setVisibility(recorder == null ? View.GONE : View.VISIBLE);
     }
 
     private void toggleRecord() {
-        if (recorder != null) {
-            Mp3Recorder r = recorder;
-            tap.rec = null;
-            r.stop();
-            say("রেকর্ড থামিয়ে সেভ করা হচ্ছে…");
+        if (recorder == null) { startRecord(); return; }
+        if (!recPaused) {
+            tap.rec = null;                       // the sound goes on playing, nothing is copied
+            recPaused = true;
+            paintRec();
+            say("রেকর্ড বিরতিতে, এ পর্যন্ত " + mmss(recorder.seconds()));
             return;
         }
+        if (!tap.pcm16 || tap.rate != recorder.rate || tap.ch != recorder.ch) {
+            stopRecord();
+            say("শব্দের ধরন বদলে গেছে, তাই এ পর্যন্ত যা হয়েছে সেভ করা হলো");
+            return;
+        }
+        recPaused = false;
+        tap.rec = recorder;
+        paintRec();
+    }
+
+    /** screen off = the recording is saved (so it is never lost when the phone is put away) */
+    private final android.content.BroadcastReceiver screenOff = new android.content.BroadcastReceiver() {
+        @Override public void onReceive(Context c, Intent i) {
+            if (recorder != null) stopRecord();
+        }
+    };
+    private boolean screenOffOn;
+
+    private void stopRecord() {
+        Mp3Recorder r = recorder;
+        if (r == null) return;
+        tap.rec = null;
+        r.stop();                                 // the saved-message comes when the file is finished
+    }
+
+    private void startRecord() {
         if (player == null) return;
         if (!tap.pcm16 || tap.rate <= 0) {
             say("এখন রেকর্ড শুরু করা যাচ্ছে না। আগে ভিডিও বা গান চালু করুন, শব্দ আসতে শুরু করলে আবার চাপুন।");
@@ -1230,20 +1259,24 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
         if (base.length() > 60) base = base.substring(0, 60).trim();
         base = base + " (রেকর্ড " + new java.text.SimpleDateFormat("dd-MM HH-mm-ss", java.util.Locale.US).format(new java.util.Date()) + ")";
         final Mp3Recorder r = new Mp3Recorder(this, base, tap.rate, tap.ch, (name, sec, err) -> ui.post(() -> {
-            if (recorder == r_ref[0]) recorder = null;
-            ui.removeCallbacks(recTick);
+            if (recorder == r_ref[0]) { recorder = null; recPaused = false; }
+            if (recorder == null && screenOffOn) { try { unregisterReceiver(screenOff); } catch (Throwable ignored) { } screenOffOn = false; }
             paintRec();
             say(err.isEmpty() ? "সেভ হয়েছে (" + mmss(sec) + "): Music/AISmartTube/" + name : "রেকর্ড সেভ হয়নি: " + err);
         }));
         r_ref[0] = r;
         recorder = r;
-        recStart = System.currentTimeMillis();
+        recPaused = false;
         r.start();
+        if (!screenOffOn) {
+            try {
+                registerReceiver(screenOff, new android.content.IntentFilter(Intent.ACTION_SCREEN_OFF));
+                screenOffOn = true;
+            } catch (Throwable ignored) { }
+        }
         tap.formatChanged = () -> ui.post(() -> say("শব্দের ধরন বদলে গেছে, তাই রেকর্ড এখানে থামিয়ে সেভ করা হলো"));
         tap.rec = r;
         paintRec();
-        ui.postDelayed(recTick, 1000);
-        say("রেকর্ড শুরু হয়েছে। থামাতে একই বোতাম আবার চাপুন।");
     }
 
     private final Mp3Recorder[] r_ref = new Mp3Recorder[1];
