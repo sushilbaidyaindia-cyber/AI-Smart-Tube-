@@ -936,6 +936,45 @@ final class JioClient {
         return p;
     }
 
+    /** lines for any start / end / validity field of a plan (the field names are not documented, so every likely one is shown) */
+    private static String dateLines(JSONObject o) {
+        if (o == null) return "";
+        StringBuilder b = new StringBuilder();
+        java.util.Iterator<String> it = o.keys();
+        while (it.hasNext()) {
+            String k = it.next();
+            String l = k.toLowerCase(Locale.ROOT);
+            boolean end = l.contains("end") || l.contains("expir") || l.contains("valid") || l.contains("till") || l.contains("exp");
+            boolean start = l.contains("start") || l.contains("activat");
+            if (!end && !start) continue;
+            Object v = o.opt(k);
+            if (v instanceof JSONObject || v instanceof JSONArray || v == null) continue;
+            String t = fmtDate(v);
+            if (t.isEmpty()) continue;
+            b.append("   ").append(end ? "মেয়াদ/শেষ" : "শুরু").append(" (").append(k).append("): ").append(t).append('\n');
+        }
+        return b.toString();
+    }
+
+    private static String fmtDate(Object v) {
+        try {
+            long n = -1;
+            if (v instanceof Number) n = ((Number) v).longValue();
+            else {
+                String s = String.valueOf(v).trim();
+                if (s.matches("\\d{9,13}")) n = Long.parseLong(s);
+                else return s.length() > 40 ? s.substring(0, 40) : s;
+            }
+            if (n < 1000000000L) return String.valueOf(n);          // a number of days or the like, not a date
+            long ms = n < 100000000000L ? n * 1000 : n;
+            java.text.SimpleDateFormat f = new java.text.SimpleDateFormat("dd/MM/yyyy", Locale.US);
+            long days = (ms - System.currentTimeMillis()) / 86400000L;
+            return f.format(new java.util.Date(ms)) + (days >= 0 ? " (আর " + days + " দিন)" : " (মেয়াদ শেষ)");
+        } catch (Throwable t) {
+            return "";
+        }
+    }
+
     /** a readable list of the plans active on this Jio account (to see why a premium channel is refused) */
     static String plansText(Context c) throws Exception {
         ensureFresh(c);
@@ -957,6 +996,7 @@ final class JioClient {
             return "এই নম্বরে Jio কোনো সক্রিয় প্ল্যান দেখাচ্ছে না।\n\n(Jio-র উত্তর: " + shortBody(r.body) + ")";
         }
         StringBuilder sb = new StringBuilder();
+        boolean shapeShown = false;
         for (int i = 0; i < a.length(); i++) {
             JSONObject x = a.optJSONObject(i);
             if (x == null) continue;
@@ -965,6 +1005,12 @@ final class JioClient {
             if (name.isEmpty()) name = "প্ল্যান " + x.optString("planid", "?");
             sb.append("• ").append(name);
             sb.append(x.optBoolean("isactive", true) ? " (সক্রিয়)" : " (সক্রিয় নয়)").append('\n');
+            String dates = dateLines(x) + dateLines(d);
+            if (!dates.isEmpty()) sb.append(dates);
+            else if (!shapeShown) {
+                shapeShown = true;
+                sb.append("   মেয়াদের তারিখ Jio এই উত্তরে দেয়নি। (উত্তরের গঠন: ").append(shape(x)).append(")\n");
+            }
             JSONArray ps = d == null ? null : d.optJSONArray("providers");
             if (ps != null && ps.length() > 0) {
                 StringBuilder pn = new StringBuilder();

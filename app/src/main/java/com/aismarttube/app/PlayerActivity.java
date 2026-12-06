@@ -140,6 +140,10 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
     private TextView title, meta, status, timeText, desc, upHead;
     private SeekBar seek;
     private ImageButton bPlay, fsPlay;
+    private final RecordTap tap = new RecordTap();
+    private Mp3Recorder recorder;
+    private Button pRec;
+    private long recStart;
     private final List<View> onlineOnly = new ArrayList<>();      // buttons that mean nothing for a downloaded file
     private Button bSub, bChan, bWeb, pAudio, pSpeed, pTimer, pLike, pLater;
     private VideoAdapter upAdapter;
@@ -250,6 +254,7 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
             owner = false;
         }
         ui.removeCallbacksAndMessages(null);
+        try { if (recorder != null) { tap.rec = null; recorder.stop(); recorder = null; } } catch (Throwable ignored) {}
         savePos();
         try { if (player != null) { player.release(); player = null; } } catch (Throwable ignored) {}
         if (wasOwner) {
@@ -292,7 +297,16 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
                 .setBackBuffer(120000, true)
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build();
-        player = new ExoPlayer.Builder(this)
+        androidx.media3.exoplayer.DefaultRenderersFactory rf = new androidx.media3.exoplayer.DefaultRenderersFactory(this) {
+            @Override
+            protected androidx.media3.exoplayer.audio.AudioSink buildAudioSink(Context context, boolean enableFloatOutput,
+                                                                              boolean enableAudioTrackPlaybackParams) {
+                return new androidx.media3.exoplayer.audio.DefaultAudioSink.Builder(context)
+                        .setAudioProcessors(new androidx.media3.common.audio.AudioProcessor[]{tap})
+                        .build();
+            }
+        };
+        player = new ExoPlayer.Builder(this, rf)
                 .setMediaSourceFactory(new DefaultMediaSourceFactory(new DefaultDataSource.Factory(this, http)))
                 .setLoadControl(load)
                 .setHandleAudioBecomingNoisy(true)
@@ -1113,6 +1127,8 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
         onlineOnly.add(pill("MP3 ডাউনলোড", v -> downloadMp3()));
         pAudio = pill(audioMode ? "শুধু অডিও: চালু" : "শুধু অডিও: বন্ধ", v -> toggleAudio());
         onlineOnly.add(pAudio);
+        pRec = pill("রেকর্ড শুরু", v -> toggleRecord());
+        paintRec();
         pTimer = pill("টাইমার বন্ধ", v -> cycleTimer());
         pLike = pill("পছন্দ", v -> toggleList("liked"));
         pLater = pill("পরে দেখব", v -> toggleList("later"));
@@ -1171,6 +1187,66 @@ public class PlayerActivity extends AppCompatActivity implements VideoAdapter.Li
         findViewById(R.id.fsFwd).setContentDescription(t + " এগিয়ে যান");
         seek.setKeyProgressIncrement(skipSecs());
     }
+
+    // ---- record what is playing as an MP3, from the moment the button is pressed
+    private final Runnable recTick = new Runnable() {
+        @Override public void run() {
+            if (recorder == null) return;
+            paintRec();
+            ui.postDelayed(this, 1000);
+        }
+    };
+
+    private static String mmss(long sec) {
+        return String.format(java.util.Locale.US, "%d:%02d", sec / 60, sec % 60);
+    }
+
+    private void paintRec() {
+        if (pRec == null) return;
+        if (recorder == null) {
+            pRec.setText("রেকর্ড শুরু");
+            pRec.setContentDescription("রেকর্ড শুরু করুন। এখন যা বাজছে সেখান থেকে MP3 হয়ে সেভ হবে");
+        } else {
+            String t = mmss(recorder.seconds());
+            pRec.setText("রেকর্ড চলছে " + t + " (থামান)");
+            pRec.setContentDescription("রেকর্ড চলছে, " + t + " হয়েছে। থামিয়ে সেভ করতে ডাবল ট্যাপ করুন");
+        }
+    }
+
+    private void toggleRecord() {
+        if (recorder != null) {
+            Mp3Recorder r = recorder;
+            tap.rec = null;
+            r.stop();
+            say("রেকর্ড থামিয়ে সেভ করা হচ্ছে…");
+            return;
+        }
+        if (player == null) return;
+        if (!tap.pcm16 || tap.rate <= 0) {
+            say("এখন রেকর্ড শুরু করা যাচ্ছে না। আগে ভিডিও বা গান চালু করুন, শব্দ আসতে শুরু করলে আবার চাপুন।");
+            return;
+        }
+        String base = (cur == null || cur.title.isEmpty() ? "রেকর্ড" : cur.title).replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", "_").trim();
+        if (base.length() > 60) base = base.substring(0, 60).trim();
+        base = base + " (রেকর্ড " + new java.text.SimpleDateFormat("dd-MM HH-mm-ss", java.util.Locale.US).format(new java.util.Date()) + ")";
+        final Mp3Recorder r = new Mp3Recorder(this, base, tap.rate, tap.ch, (name, sec, err) -> ui.post(() -> {
+            if (recorder == r_ref[0]) recorder = null;
+            ui.removeCallbacks(recTick);
+            paintRec();
+            say(err.isEmpty() ? "সেভ হয়েছে (" + mmss(sec) + "): Music/AISmartTube/" + name : "রেকর্ড সেভ হয়নি: " + err);
+        }));
+        r_ref[0] = r;
+        recorder = r;
+        recStart = System.currentTimeMillis();
+        r.start();
+        tap.formatChanged = () -> ui.post(() -> say("শব্দের ধরন বদলে গেছে, তাই রেকর্ড এখানে থামিয়ে সেভ করা হলো"));
+        tap.rec = r;
+        paintRec();
+        ui.postDelayed(recTick, 1000);
+        say("রেকর্ড শুরু হয়েছে। থামাতে একই বোতাম আবার চাপুন।");
+    }
+
+    private final Mp3Recorder[] r_ref = new Mp3Recorder[1];
 
     private void paintPlay(boolean playing) {
         bPlay.setImageResource(playing ? android.R.drawable.ic_media_pause : android.R.drawable.ic_media_play);
