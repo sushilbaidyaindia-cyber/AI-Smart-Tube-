@@ -17,7 +17,8 @@ import java.util.regex.Pattern;
 
 /** YouTube Data API v3 — the signed-in user's liked videos. Costs 1 quota unit per page. */
 public final class YtApi {
-    private static final int MAX_PAGES = 4;   // 4 x 50 = 200 videos
+    private static final int MAX_PAGES = 60;   // 60 x 50 = 3000 videos (1 quota unit a page)
+    static final int MAX_LIKED = 3000;
 
     private YtApi() { }
 
@@ -250,7 +251,7 @@ public final class YtApi {
         }
         int added = 0;
         for (VideoItem v : g) {
-            if (cur.length() >= 200) break;
+            if (cur.length() >= MAX_LIKED) break;
             if (have.add(v.url)) { cur.put(v.toJson()); added++; }
         }
         if (added > 0) Store.set(c, "liked", cur.toString());

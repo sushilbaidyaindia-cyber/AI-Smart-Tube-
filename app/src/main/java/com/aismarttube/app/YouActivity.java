@@ -149,12 +149,18 @@ public class YouActivity extends AppCompatActivity {
     private void accountMenu() {
         new AlertDialog.Builder(this)
                 .setTitle(YtAuth.email(this))
-                .setItems(new String[]{"সাবস্ক্রিপশন আবার আনুন", "লগআউট"}, (d, which) -> {
+                .setItems(new String[]{"সাবস্ক্রিপশন আবার আনুন", "লগআউট", "লগআউট ও এই অ্যাকাউন্টের পছন্দ আর সাবস্ক্রিপশন মুছুন"}, (d, which) -> {
                     if (which == 0) syncSubs();
-                    else YtAuth.signOut(this, () -> {
-                        Toast.makeText(this, "লগআউট হয়েছে", Toast.LENGTH_SHORT).show();
+                    else {
+                        if (which == 2) {
+                            Store.clearAccountLists(this);
+                            Store.set(this, "yt_owner", "");
+                        }
+                        YtAuth.signOut(this, () -> {
+                        Toast.makeText(this, which == 2 ? "লগআউট হয়েছে, পছন্দ আর সাবস্ক্রিপশন মোছা হয়েছে" : "লগআউট হয়েছে", Toast.LENGTH_SHORT).show();
                         adapter.notifyDataSetChanged();
-                    });
+                        });
+                    }
                 })
                 .setNegativeButton("থাক", null)
                 .show();
@@ -176,6 +182,14 @@ public class YouActivity extends AppCompatActivity {
                 com.google.android.gms.auth.api.signin.GoogleSignIn.getSignedInAccountFromIntent(data)
                         .getResult(com.google.android.gms.common.api.ApiException.class);
                 YtAuth.clearToken(this);
+                String me = YtAuth.email(this), old = Store.get(this, "yt_owner");
+                if (!me.isEmpty()) {
+                    if (!old.isEmpty() && !old.equalsIgnoreCase(me)) {      // a different account: the old one's likes must not stay
+                        Store.clearAccountLists(this);
+                        Toast.makeText(this, "অন্য অ্যাকাউন্ট, তাই আগের অ্যাকাউন্টের পছন্দ আর সাবস্ক্রিপশন মোছা হয়েছে", Toast.LENGTH_LONG).show();
+                    }
+                    Store.set(this, "yt_owner", me);
+                }
                 Toast.makeText(this, "লগইন হয়েছে", Toast.LENGTH_SHORT).show();
                 syncSubs();   // asks for the YouTube permission now, once
             } catch (Exception e) {

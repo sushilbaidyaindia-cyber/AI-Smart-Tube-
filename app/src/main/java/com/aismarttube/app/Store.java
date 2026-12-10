@@ -192,7 +192,8 @@ final class Store {
         if ("liked".equals(key)) YtPush.like(c, it.url, true);
         JSONArray res = new JSONArray();
         res.put(it.toJson());
-        for (int i = 0; i < out.length() && res.length() < 200; i++) res.put(out.opt(i));
+        int cap = "liked".equals(key) ? YtApi.MAX_LIKED : 200;
+        for (int i = 0; i < out.length() && res.length() < cap; i++) res.put(out.opt(i));
         set(c, key, res.toString());
         return true;
     }
@@ -209,6 +210,16 @@ final class Store {
             if (o != null && !it.url.equals(o.optString("url"))) res.put(o);
         }
         set(c, "history", res.toString());
+    }
+
+    /** the lists that belong to a YouTube account: likes and subscriptions (and what was built from them). Nothing is sent to YouTube. */
+    static void clearAccountLists(Context c) {
+        set(c, "liked", "[]");
+        set(c, "subs", "[]");
+        set(c, "suburl", "{}");
+        set(c, "subfeed", "");
+        set(c, "chlatest", "");
+        set(c, "chseen", "");
     }
 
     // ------------------------------------------------------- subscriptions
