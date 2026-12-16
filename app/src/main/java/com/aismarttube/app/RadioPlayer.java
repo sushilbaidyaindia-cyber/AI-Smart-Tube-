@@ -29,6 +29,8 @@ class RadioPlayer {
     private final AudioManager audio;
     private MediaPlayer mp;
     private String[] urls = new String[0];
+    private String[] orig = new String[0];
+    private int start;                 // which of the original links the (rotated) list begins with
     private int idx;
     private int gen;
     private boolean focus;
@@ -54,7 +56,18 @@ class RadioPlayer {
 
     /** start a station; urls = main link first, backups after */
     void play(String[] list) {
-        urls = list == null ? new String[0] : list;
+        orig = list == null ? new String[0] : list;
+        urls = orig;
+        start = 0;
+        if (orig.length > 1) {          // begin with the link that worked last time, not with one that only makes noise
+            try {
+                start = ctx.getSharedPreferences("radio_srv", 0).getInt(String.valueOf(orig[0].hashCode()), 0);
+            } catch (Throwable ignored) { }
+            if (start < 0 || start >= orig.length) start = 0;
+            String[] rot = new String[orig.length];
+            for (int i = 0; i < orig.length; i++) rot[i] = orig[(i + start) % orig.length];
+            urls = rot;
+        }
         idx = 0;
         if (urls.length == 0) {
             listener.onState("error");
@@ -104,6 +117,13 @@ class RadioPlayer {
                 ready = true;
                 m.start();
                 listener.onState("playing");
+                main.postDelayed(() -> {      // it has played for a while: remember this link as the good one
+                    if (my != gen || orig.length < 2) return;
+                    try {
+                        ctx.getSharedPreferences("radio_srv", 0).edit()
+                                .putInt(String.valueOf(orig[0].hashCode()), (idx + start) % orig.length).apply();
+                    } catch (Throwable ignored) { }
+                }, 15000);
             });
             p.setOnErrorListener((m, what, extra) -> {
                 failed(my);
@@ -112,7 +132,7 @@ class RadioPlayer {
             p.setOnCompletionListener(m -> failed(my));   // a live stream should never end -> reconnect / next link
             ready = false;
             p.prepareAsync();
-            main.postDelayed(() -> { if (my == gen && !ready) failed(my); }, 20000);   // a dead link must not stay "loading" forever
+            main.postDelayed(() -> { if (my == gen && !ready) failed(my); }, 12000);   // a dead link must not stay "loading" forever
         } catch (Throwable t) {
             t.printStackTrace();
             failed(my);
