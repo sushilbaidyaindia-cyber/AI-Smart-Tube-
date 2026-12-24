@@ -46,7 +46,9 @@ public class AiActivity extends AppCompatActivity {
     private int token = 0;
 
     private TextView outHead, outText, nextBtnHolder;
-    private LinearLayout actions;
+    private LinearLayout actions, main, askPanel;
+    private String pendingQ = "";
+    private Button askOpen;
     private EditText askBox;
     private TextToSpeech tts;
     private boolean ttsReady = false;
@@ -79,39 +81,55 @@ public class AiActivity extends AppCompatActivity {
         sv.addView(box);
         setContentView(sv);
 
-        TextView h = text("AI সহায়ক", 24, 0xFFEAF5F3, true);
-        ViewCompat.setAccessibilityHeading(h, true);
-        box.addView(h);
-        box.addView(text(vTitle.isEmpty() ? "ভিডিও" : vTitle, 16, 0xFFA4BCC0, false));
+        main = new LinearLayout(this);
+        main.setOrientation(LinearLayout.VERTICAL);
+        box.addView(main);
 
-        box.addView(btn("সারাংশ", () -> run("sum", null)));
-        box.addView(btn("ক্লিকবেইট পরীক্ষা", () -> run("fact", null)));
-        box.addView(btn("অনুবাদ", () -> run("tr", null)));
-        box.addView(btn("ট্রান্সক্রাইব (কথা লিখে দাও)", () -> run("tx", null)));
-        box.addView(btn("ট্রান্সক্রাইব + অনুবাদ", () -> run("txtr", null)));
-        box.addView(btn("দৃশ্যের বর্ণনা (এখন যেখানে আছেন সেখান থেকে)", () -> run("scene", null)));
-
+        // the question page: only the box and two buttons (everything else is hidden while writing)
+        askPanel = new LinearLayout(this);
+        askPanel.setOrientation(LinearLayout.VERTICAL);
+        askPanel.setVisibility(View.GONE);
+        box.addView(askPanel);
+        TextView ah = text("ভিডিও নিয়ে প্রশ্ন", 22, 0xFFEAF5F3, true);
+        ViewCompat.setAccessibilityHeading(ah, true);
+        askPanel.addView(ah);
         askBox = new EditText(this);
         askBox.setHint("ভিডিও নিয়ে প্রশ্ন লিখুন");
         askBox.setTextColor(0xFFEAF5F3);
         askBox.setHintTextColor(0xFF7F9A9E);
         askBox.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         askBox.setMinHeight(dp(56));
-        box.addView(askBox);
-        box.addView(btn("প্রশ্ন করুন", () -> run("ask", null)));
+        askPanel.addView(askBox);
+        askPanel.addView(btn("পাঠান", () -> sendAsk()));
+        askPanel.addView(btn("বাতিল করুন", () -> leaveAsk()));
+
+        TextView h = text("AI সহায়ক", 24, 0xFFEAF5F3, true);
+        ViewCompat.setAccessibilityHeading(h, true);
+        main.addView(h);
+        main.addView(text(vTitle.isEmpty() ? "ভিডিও" : vTitle, 16, 0xFFA4BCC0, false));
+
+        main.addView(btn("সারাংশ", () -> run("sum", null)));
+        main.addView(btn("ক্লিকবেইট পরীক্ষা", () -> run("fact", null)));
+        main.addView(btn("অনুবাদ", () -> run("tr", null)));
+        main.addView(btn("ট্রান্সক্রাইব (কথা লিখে দাও)", () -> run("tx", null)));
+        main.addView(btn("ট্রান্সক্রাইব + অনুবাদ", () -> run("txtr", null)));
+        main.addView(btn("দৃশ্যের বর্ণনা (এখন যেখানে আছেন সেখান থেকে)", () -> run("scene", null)));
+
+        askOpen = btn("প্রশ্ন করুন", () -> enterAsk());
+        main.addView(askOpen);
 
         outHead = text("", 20, 0xFFFFB84A, true);
         ViewCompat.setAccessibilityHeading(outHead, true);
         outHead.setFocusable(true);
         outHead.setPadding(0, dp(20), 0, dp(4));
         outHead.setVisibility(View.GONE);
-        box.addView(outHead);
+        main.addView(outHead);
         outText = text("", 17, 0xFFEAF5F3, false);
         outText.setTextIsSelectable(true);
-        box.addView(outText);
+        main.addView(outText);
         actions = new LinearLayout(this);
         actions.setOrientation(LinearLayout.VERTICAL);
-        box.addView(actions);
+        main.addView(actions);
 
         tts = new TextToSpeech(this, st -> {
             if (st == TextToSpeech.SUCCESS) {
@@ -119,6 +137,43 @@ public class AiActivity extends AppCompatActivity {
                 ttsReady = true;
             }
         });
+    }
+
+    private void enterAsk() {
+        main.setVisibility(View.GONE);
+        askPanel.setVisibility(View.VISIBLE);
+        askBox.requestFocus();
+        askBox.announceForAccessibility("প্রশ্ন লিখুন");
+        try {
+            android.view.inputmethod.InputMethodManager m = (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (m != null) m.showSoftInput(askBox, android.view.inputmethod.InputMethodManager.SHOW_IMPLICIT);
+        } catch (Throwable ignored) { }
+    }
+
+    private void leaveAsk() {
+        try {
+            android.view.inputmethod.InputMethodManager m = (android.view.inputmethod.InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (m != null) m.hideSoftInputFromWindow(askBox.getWindowToken(), 0);
+        } catch (Throwable ignored) { }
+        askPanel.setVisibility(View.GONE);
+        main.setVisibility(View.VISIBLE);
+        if (askOpen != null) askOpen.requestFocus();
+    }
+
+    private void sendAsk() {
+        String q = askBox.getText().toString().trim();
+        if (q.isEmpty()) { toast("প্রশ্ন লিখুন"); askBox.requestFocus(); return; }
+        if (busy) { toast("আগের অনুরোধ চলছে, একটু অপেক্ষা করুন"); return; }
+        pendingQ = q;
+        askBox.setText("");          // the written question goes away once it is sent
+        leaveAsk();
+        run("ask", null);
+    }
+
+    @Override
+    public void onBackPressed() {
+        if (askPanel != null && askPanel.getVisibility() == View.VISIBLE) { leaveAsk(); return; }
+        super.onBackPressed();
     }
 
     @Override
@@ -272,8 +327,8 @@ public class AiActivity extends AppCompatActivity {
         if (vUrl.isEmpty()) { toast("ভিডিওর লিংক নেই"); return; }
         String q = "";
         if ("ask".equals(kind)) {
-            q = askBox.getText().toString().trim();
-            if (q.isEmpty()) { toast("প্রশ্ন লিখুন"); askBox.requestFocus(); return; }
+            q = pendingQ;
+            if (q.isEmpty()) { toast("প্রশ্ন লিখুন"); return; }
         }
         final String pname = ("scene".equals(kind) || "tx".equals(kind) || "txtr".equals(kind)) ? "gemini"
                 : Store.settingStr(this, "prov" + ("sum".equals(kind) ? "Sum" : "fact".equals(kind) ? "Fact" : "tr".equals(kind) ? "Tr" : "Ask"), "gemini");
